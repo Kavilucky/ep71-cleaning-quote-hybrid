@@ -1,0 +1,475 @@
+{
+  "name": "ep71 Смета химчистки по фото и голосу",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Разбор сообщения и кнопки. Только личные чаты. Кто пишет и что ему можно, проверяет база.\nconst u = $json;\nconst cb = u.callback_query;\nconst msg = cb ? cb.message : u.message;\nif (!msg || !msg.chat || msg.chat.type !== 'private') return [];\nconst chatId = msg.chat.id;\nif (cb) {\n  const m = /^(m):(send|tag|cancel):(\\d{1,15})$|^(c):(yes|no):(\\d{1,15})$/.exec(String(cb.data || ''));\n  if (!m || !cb.from || cb.from.id !== chatId) return [];\n  return [{ json: { type: 'callback', chatId, queryId: cb.id, side: m[1] || m[4], action: m[2] || m[5], requestId: Number(m[3] || m[6]) } }];\n}\nconst LIMIT = 20 * 1024 * 1024;\nconst text = String(msg.text || '').trim();\nlet kind = 'help', fileId = '', arg = '';\nconst cmd = /^\\/(item|fabric|chem|text|done)(?:@\\w+)?(?:\\s+([\\s\\S]*))?$/.exec(text);\nif (Array.isArray(msg.photo) && msg.photo.length) {\n  const p = msg.photo[msg.photo.length - 1];\n  if ((p.file_size || 0) <= LIMIT) { kind = 'photo'; fileId = p.file_id; }\n} else if (msg.voice || msg.audio) {\n  const a = msg.voice || msg.audio;\n  if ((a.file_size || 0) <= LIMIT && (a.duration || 0) <= 180) { kind = 'voice'; fileId = a.file_id; }\n} else if (cmd) {\n  kind = cmd[1] === 'text' ? 'edit' : cmd[1]; arg = String(cmd[2] || '').trim().replace(/\\s+/g, ' ').slice(0, 700);\n} else if (text && !text.startsWith('/')) {\n  kind = 'note'; arg = text.replace(/\\s+/g, ' ').slice(0, 700);\n}\nreturn [{ json: { type: 'message', chatId, updateId: u.update_id, kind, fileId, text: arg } }];"
+      },
+      "id": "route",
+      "name": "Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "if-cb-c",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "callback",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-cb",
+      "name": "Is Button",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT decide($1::bigint, $2::text, $3::text, $4::bigint) AS state;",
+        "options": {
+          "queryReplacement": "={{ [ $json.chatId, $json.side, $json.action, $json.requestId ] }}"
+        }
+      },
+      "id": "decide",
+      "name": "Decide",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        680,
+        -220
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $('Route').item.json.queryId }}",
+        "additionalFields": {}
+      },
+      "id": "answer",
+      "name": "Answer Button",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        -340
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT handle_message($1::bigint, $2::bigint, $3::text, $4::text, $5::text) AS state;",
+        "options": {
+          "queryReplacement": "={{ [ $json.chatId, $json.updateId, $json.kind, $json.fileId, $json.text ] }}"
+        }
+      },
+      "id": "handle",
+      "name": "Handle Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        680,
+        120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "if-analyze-c",
+              "leftValue": "={{ $json.state.next || '' }}",
+              "rightValue": "analyze",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-analyze",
+      "name": "Is Analyze",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        920,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://estimator:9000/analyze",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request: $json.state.request }) }}",
+        "options": {
+          "timeout": 900000
+        }
+      },
+      "id": "analyze",
+      "name": "Analyze",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        240
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT lookup_refs($1::text) AS lookup;",
+        "options": {
+          "queryReplacement": "={{ [ $json.item_key || '' ] }}"
+        }
+      },
+      "id": "lookup-refs",
+      "name": "Lookup Refs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1360,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://estimator:9000/assess",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ result: $('Analyze').first().json.photos ? $('Analyze').first().json : { error: 'сервис разбора не ответил', photos: [] }, lookup: $json.lookup }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "assess",
+      "name": "Assess",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1580,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT save_request($1::bigint, $2::jsonb) AS state;",
+        "options": {
+          "queryReplacement": "={{ [ $('Handle Message').first().json.state.request.id, JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "save-request",
+      "name": "Save Request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1800,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://estimator:9000/card",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ state: $json.state }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "render",
+      "name": "Render Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2040,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Каждое сообщение отдельным элементом, порядок сохраняется: сначала фото, потом расчет с кнопками.\nreturn ($json.messages || []).map((m) => ({ json: m }));"
+      },
+      "id": "split",
+      "name": "Split Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.BOT_TOKEN }}/{{ $json.method }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "send",
+      "name": "Send Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2480,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Is Button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Button": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Answer Button",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Render Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Message": {
+      "main": [
+        [
+          {
+            "node": "Render Card",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Analyze": {
+      "main": [
+        [
+          {
+            "node": "Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze": {
+      "main": [
+        [
+          {
+            "node": "Lookup Refs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Refs": {
+      "main": [
+        [
+          {
+            "node": "Assess",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess": {
+      "main": [
+        [
+          {
+            "node": "Save Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Request": {
+      "main": [
+        [
+          {
+            "node": "Render Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Card": {
+      "main": [
+        [
+          {
+            "node": "Split Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Messages": {
+      "main": [
+        [
+          {
+            "node": "Send Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "tags": []
+}
